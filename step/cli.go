@@ -61,10 +61,10 @@ func (s *Step) runClaude(args []string, input Input) (string, error) {
 	if input.LogFormat == "raw" {
 		return s.runClaudeRaw(args, input.Prompt, input.APIKey)
 	}
-	return s.runClaudeStreaming(args, input.Prompt, input.APIKey)
+	return s.runClaudeStreaming(args, input.Prompt, input.APIKey, input.Verbose)
 }
 
-func (s *Step) runClaudeStreaming(args []string, prompt, apiKey string) (string, error) {
+func (s *Step) runClaudeStreaming(args []string, prompt, apiKey string, verbose bool) (string, error) {
 	pipeReader, pipeWriter := io.Pipe()
 
 	type streamResult struct {
@@ -74,7 +74,7 @@ func (s *Step) runClaudeStreaming(args []string, prompt, apiKey string) (string,
 	ch := make(chan streamResult, 1)
 
 	go func() {
-		output, err := parseStream(pipeReader, s.logger)
+		output, err := parseStream(pipeReader, s.logger, verbose)
 		ch <- streamResult{output, err}
 	}()
 

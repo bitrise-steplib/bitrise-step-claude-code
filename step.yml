@@ -116,6 +116,16 @@ inputs:
     - pretty
     - raw
 
+- verbose: "false"
+  opts:
+    title: Verbose Log
+    summary: Enables extra output that is hidden by default
+    description: Enables extra output that is hidden by default.
+    is_required: true
+    value_options:
+    - "true"
+    - "false"
+
 - claude_version: latest
   opts:
     title: Claude Code Version

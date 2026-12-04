@@ -12,14 +12,15 @@ import (
 )
 
 type streamEvent struct {
-	Type         string         `json:"type"`
-	Subtype      string         `json:"subtype"`
-	Message      *streamMessage `json:"message"`
-	Result       string         `json:"result"`
-	IsError      bool           `json:"is_error"`
-	NumTurns     int            `json:"num_turns"`
-	DurationMS   int64          `json:"duration_ms"`
-	TotalCostUSD float64        `json:"total_cost_usd"`
+	Type            string         `json:"type"`
+	Subtype         string         `json:"subtype"`
+	Message         *streamMessage `json:"message"`
+	Result          string         `json:"result"`
+	IsError         bool           `json:"is_error"`
+	NumTurns        int            `json:"num_turns"`
+	DurationMS      int64          `json:"duration_ms"`
+	TotalCostUSD    float64        `json:"total_cost_usd"`
+	EstimatedTokens int            `json:"estimated_tokens"`
 }
 
 type streamMessage struct {
@@ -27,21 +28,26 @@ type streamMessage struct {
 }
 
 type contentItem struct {
-	Type    string          `json:"type"`    // "text", "tool_use", "tool_result"
+	Type    string          `json:"type"` // "text", "tool_use", "tool_result"
 	Text    string          `json:"text"`
-	Name    string          `json:"name"`    // tool_use: tool name
-	Input   json.RawMessage `json:"input"`   // tool_use: arbitrary JSON
+	Name    string          `json:"name"`  // tool_use: tool name
+	Input   json.RawMessage `json:"input"` // tool_use: arbitrary JSON
 	IsError bool            `json:"is_error"`
 	Content json.RawMessage `json:"content"` // tool_result: string or []contentItem
 }
 
-func parseStream(r io.Reader, logger log.Logger) (string, error) {
+var silentSystemSubtypes = map[string]bool{
+	"init": true,
+}
+
+func parseStream(r io.Reader, logger log.Logger, verbose bool) (string, error) {
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 1024*1024) // 1MB buffer — tool results can be very large
 	scanner.Buffer(buf, len(buf))
 
 	var finalOutput string
 	var gotResult bool
+	seenUnrecognized := map[string]bool{}
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -54,8 +60,14 @@ func parseStream(r io.Reader, logger log.Logger) (string, error) {
 			continue
 		}
 
-		if event.Type == "system" && event.Subtype == "init" {
-			// Not interesting + don't warn about unrecognized event type.
+		if event.Type == "system" && silentSystemSubtypes[event.Subtype] {
+			continue
+		}
+
+		if event.Type == "system" && event.Subtype == "thinking_tokens" {
+			if verbose {
+				logger.Printf("Thinking (~%d tokens)", event.EstimatedTokens)
+			}
 			continue
 		}
 
@@ -70,14 +82,14 @@ func parseStream(r io.Reader, logger log.Logger) (string, error) {
 					logger.Printf("⏺ %s", item.Text)
 				case "tool_use":
 					detail := formatToolInput(item.Name, item.Input)
-	
+
 					if detail != "" {
 						logger.Printf("%s %s(%s)", colorstring.Green("⏺"), item.Name, detail)
 					} else {
 						logger.Printf("%s %s", colorstring.Green("⏺"), item.Name)
 					}
-        default:
-            logger.Printf("%s", item.Text)
+				default:
+					logger.Printf("%s", item.Text)
 				}
 			}
 		case "user":
@@ -108,8 +120,12 @@ func parseStream(r io.Reader, logger log.Logger) (string, error) {
 			logger.Printf("%s Completed in %.0fs (%d turns, $%.4f)",
 				colorstring.Green("⏺"), durationSec, event.NumTurns, event.TotalCostUSD)
 			finalOutput = strings.TrimSpace(event.Result)
-    default:
-      logger.Printf("Unrecognized event: %s", line)
+		default:
+			key := event.Type + "/" + event.Subtype
+			if !seenUnrecognized[key] {
+				seenUnrecognized[key] = true
+				logger.Printf("Unrecognized event (further %s events are not logged): %s", key, line)
+			}
 		}
 	}
 
