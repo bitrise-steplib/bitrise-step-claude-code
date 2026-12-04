@@ -22,6 +22,7 @@ type Input struct {
 	AdditionalCLIFlags string `env:"additional_cli_flags"`
 	ClaudeVersion      string `env:"claude_version,required"`
 	LogFormat          string `env:"log_format,opt[pretty,raw]"`
+	Verbose            bool   `env:"verbose,opt[true,false]"`
 }
 
 type Step struct {

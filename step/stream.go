@@ -20,6 +20,8 @@ type streamEvent struct {
 	NumTurns     int            `json:"num_turns"`
 	DurationMS   int64          `json:"duration_ms"`
 	TotalCostUSD float64        `json:"total_cost_usd"`
+	// system/thinking_tokens: running estimate of thinking tokens in the current turn.
+	EstimatedTokens int `json:"estimated_tokens"`
 }
 
 type streamMessage struct {
@@ -40,10 +42,9 @@ var silentSystemSubtypes = map[string]bool{
 	"init": true,
 }
 
-// parseStream renders Claude's NDJSON stream to the build log. logger prints whole lines;
-// out receives the thinking heartbeat, which grows on a single line and must share the
-// logger's destination so the two stay in order.
-func parseStream(r io.Reader, logger log.Logger, out io.Writer) (string, error) {
+// parseStream renders Claude's NDJSON stream to the build log. With verbose, it also logs
+// events that are hidden by default, such as thinking progress.
+func parseStream(r io.Reader, logger log.Logger, verbose bool) (string, error) {
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 1024*1024) // 1MB buffer — tool results can be very large
 	scanner.Buffer(buf, len(buf))
@@ -51,18 +52,6 @@ func parseStream(r io.Reader, logger log.Logger, out io.Writer) (string, error) 
 	var finalOutput string
 	var gotResult bool
 	seenUnrecognized := map[string]bool{}
-
-	// While the model thinks, Claude Code emits a system/thinking_tokens event roughly every
-	// 100 tokens. Instead of a line per event, print "Thinking" once and append a dot per event
-	// so long runs show a heartbeat without flooding the log.
-	thinking := false
-	endThinking := func() {
-		if thinking {
-			fmt.Fprintln(out)
-			thinking = false
-		}
-	}
-	defer endThinking()
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -80,14 +69,12 @@ func parseStream(r io.Reader, logger log.Logger, out io.Writer) (string, error) 
 		}
 
 		if event.Type == "system" && event.Subtype == "thinking_tokens" {
-			if !thinking {
-				fmt.Fprint(out, "Thinking")
-				thinking = true
+			// Emitted roughly every 100 thinking tokens: a line per event is too noisy by default.
+			if verbose {
+				logger.Printf("Thinking (~%d tokens)", event.EstimatedTokens)
 			}
-			fmt.Fprint(out, ".")
 			continue
 		}
-		endThinking()
 
 		switch event.Type {
 		case "assistant":

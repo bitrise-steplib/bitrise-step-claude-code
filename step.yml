@@ -116,6 +116,21 @@ inputs:
     - pretty
     - raw
 
+- verbose: "false"
+  opts:
+    title: Verbose Log
+    summary: Log events that are hidden by default, such as thinking progress
+    description: |-
+      When `true`, the `pretty` log format also logs events that are hidden by
+      default. Currently this adds a `Thinking (~N tokens)` line each time
+      Claude reports thinking progress (roughly every 100 thinking tokens).
+
+      Has no effect with the `raw` log format.
+    is_required: true
+    value_options:
+    - "true"
+    - "false"
+
 - claude_version: latest
   opts:
     title: Claude Code Version
