@@ -12,16 +12,15 @@ import (
 )
 
 type streamEvent struct {
-	Type         string         `json:"type"`
-	Subtype      string         `json:"subtype"`
-	Message      *streamMessage `json:"message"`
-	Result       string         `json:"result"`
-	IsError      bool           `json:"is_error"`
-	NumTurns     int            `json:"num_turns"`
-	DurationMS   int64          `json:"duration_ms"`
-	TotalCostUSD float64        `json:"total_cost_usd"`
-	// system/thinking_tokens: running estimate of thinking tokens in the current turn.
-	EstimatedTokens int `json:"estimated_tokens"`
+	Type            string         `json:"type"`
+	Subtype         string         `json:"subtype"`
+	Message         *streamMessage `json:"message"`
+	Result          string         `json:"result"`
+	IsError         bool           `json:"is_error"`
+	NumTurns        int            `json:"num_turns"`
+	DurationMS      int64          `json:"duration_ms"`
+	TotalCostUSD    float64        `json:"total_cost_usd"`
+	EstimatedTokens int            `json:"estimated_tokens"`
 }
 
 type streamMessage struct {
@@ -37,13 +36,10 @@ type contentItem struct {
 	Content json.RawMessage `json:"content"` // tool_result: string or []contentItem
 }
 
-// silentSystemSubtypes are "system" events that carry nothing worth showing in a CI log.
 var silentSystemSubtypes = map[string]bool{
 	"init": true,
 }
 
-// parseStream renders Claude's NDJSON stream to the build log. With verbose, it also logs
-// events that are hidden by default, such as thinking progress.
 func parseStream(r io.Reader, logger log.Logger, verbose bool) (string, error) {
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 1024*1024) // 1MB buffer — tool results can be very large
@@ -69,7 +65,6 @@ func parseStream(r io.Reader, logger log.Logger, verbose bool) (string, error) {
 		}
 
 		if event.Type == "system" && event.Subtype == "thinking_tokens" {
-			// Emitted roughly every 100 thinking tokens: a line per event is too noisy by default.
 			if verbose {
 				logger.Printf("Thinking (~%d tokens)", event.EstimatedTokens)
 			}
@@ -126,8 +121,6 @@ func parseStream(r io.Reader, logger log.Logger, verbose bool) (string, error) {
 				colorstring.Green("⏺"), durationSec, event.NumTurns, event.TotalCostUSD)
 			finalOutput = strings.TrimSpace(event.Result)
 		default:
-			// Log the first event of each unknown type/subtype so new event types
-			// surface in the log without flooding it with repeated lines.
 			key := event.Type + "/" + event.Subtype
 			if !seenUnrecognized[key] {
 				seenUnrecognized[key] = true
