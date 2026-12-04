@@ -3,6 +3,7 @@ package step
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ const sampleNDJSON = `{"type":"system","subtype":"init","tools":["Bash","Read"]}
 
 func TestParseStream_Success(t *testing.T) {
 	logger := log.NewLogger()
-	output, err := parseStream(strings.NewReader(sampleNDJSON), logger)
+	output, err := parseStream(strings.NewReader(sampleNDJSON), logger, io.Discard)
 	require.NoError(t, err)
 	assert.Equal(t, "Done", output)
 }
@@ -27,7 +28,7 @@ func TestParseStream_Success(t *testing.T) {
 func TestParseStream_IsError(t *testing.T) {
 	ndjson := `{"type":"result","result":"","is_error":true,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
 	logger := log.NewLogger()
-	_, err := parseStream(strings.NewReader(ndjson), logger)
+	_, err := parseStream(strings.NewReader(ndjson), logger, io.Discard)
 	require.Error(t, err)
 }
 
@@ -44,14 +45,14 @@ func TestToolResultText_MultiLine(t *testing.T) {
 func TestParseStream_NoResult(t *testing.T) {
 	ndjson := `{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}`
 	logger := log.NewLogger()
-	_, err := parseStream(strings.NewReader(ndjson), logger)
+	_, err := parseStream(strings.NewReader(ndjson), logger, io.Discard)
 	require.Error(t, err)
 }
 
 func TestParseStream_IsError_IncludesResultText(t *testing.T) {
 	ndjson := `{"type":"result","result":"Permission denied","is_error":true,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
 	logger := log.NewLogger()
-	_, err := parseStream(strings.NewReader(ndjson), logger)
+	_, err := parseStream(strings.NewReader(ndjson), logger, io.Discard)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Permission denied")
 }
@@ -90,17 +91,34 @@ func TestFormatToolInput(t *testing.T) {
 	}
 }
 
-func TestParseStream_ThinkingTokensNotLogged(t *testing.T) {
+func TestParseStream_ThinkingTokensHeartbeat(t *testing.T) {
 	ndjson := `{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
 {"type":"system","subtype":"thinking_tokens","estimated_tokens":150,"estimated_tokens_delta":100}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":250,"estimated_tokens_delta":100}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Answer"}]}}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
 {"type":"result","result":"Done","is_error":false,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
 	var out bytes.Buffer
 	logger := log.NewLogger(log.WithOutput(&out))
-	output, err := parseStream(strings.NewReader(ndjson), logger)
+	output, err := parseStream(strings.NewReader(ndjson), logger, &out)
 	require.NoError(t, err)
 	assert.Equal(t, "Done", output)
-	assert.NotContains(t, out.String(), "thinking_tokens")
-	assert.NotContains(t, out.String(), "Unrecognized event")
+
+	logged := out.String()
+	assert.True(t, strings.HasPrefix(logged, "Thinking...\n"), "got %q", logged)
+	assert.Contains(t, logged, "Answer")
+	assert.Contains(t, logged, "Answer\nThinking.\n")
+	assert.NotContains(t, logged, "thinking_tokens")
+	assert.NotContains(t, logged, "Unrecognized event")
+}
+
+func TestParseStream_ThinkingLineClosedAtEndOfStream(t *testing.T) {
+	ndjson := `{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}`
+	var out bytes.Buffer
+	logger := log.NewLogger(log.WithOutput(&out))
+	_, err := parseStream(strings.NewReader(ndjson), logger, &out)
+	require.Error(t, err) // no result event
+	assert.Equal(t, "Thinking.\n", out.String())
 }
 
 func TestParseStream_UnrecognizedEventLoggedOncePerType(t *testing.T) {
@@ -111,7 +129,7 @@ func TestParseStream_UnrecognizedEventLoggedOncePerType(t *testing.T) {
 {"type":"result","result":"Done","is_error":false,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
 	var out bytes.Buffer
 	logger := log.NewLogger(log.WithOutput(&out))
-	_, err := parseStream(strings.NewReader(ndjson), logger)
+	_, err := parseStream(strings.NewReader(ndjson), logger, &out)
 	require.NoError(t, err)
 	logged := out.String()
 	assert.Equal(t, 2, strings.Count(logged, "Unrecognized event"))

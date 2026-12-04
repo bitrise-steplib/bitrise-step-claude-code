@@ -38,11 +38,12 @@ type contentItem struct {
 // silentSystemSubtypes are "system" events that carry nothing worth showing in a CI log.
 var silentSystemSubtypes = map[string]bool{
 	"init": true,
-	// Progress ticks emitted while the model is thinking (an estimated token count every ~100 tokens).
-	"thinking_tokens": true,
 }
 
-func parseStream(r io.Reader, logger log.Logger) (string, error) {
+// parseStream renders Claude's NDJSON stream to the build log. logger prints whole lines;
+// out receives the thinking heartbeat, which grows on a single line and must share the
+// logger's destination so the two stay in order.
+func parseStream(r io.Reader, logger log.Logger, out io.Writer) (string, error) {
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 1024*1024) // 1MB buffer — tool results can be very large
 	scanner.Buffer(buf, len(buf))
@@ -50,6 +51,18 @@ func parseStream(r io.Reader, logger log.Logger) (string, error) {
 	var finalOutput string
 	var gotResult bool
 	seenUnrecognized := map[string]bool{}
+
+	// While the model thinks, Claude Code emits a system/thinking_tokens event roughly every
+	// 100 tokens. Instead of a line per event, print "Thinking" once and append a dot per event
+	// so long runs show a heartbeat without flooding the log.
+	thinking := false
+	endThinking := func() {
+		if thinking {
+			fmt.Fprintln(out)
+			thinking = false
+		}
+	}
+	defer endThinking()
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -65,6 +78,16 @@ func parseStream(r io.Reader, logger log.Logger) (string, error) {
 		if event.Type == "system" && silentSystemSubtypes[event.Subtype] {
 			continue
 		}
+
+		if event.Type == "system" && event.Subtype == "thinking_tokens" {
+			if !thinking {
+				fmt.Fprint(out, "Thinking")
+				thinking = true
+			}
+			fmt.Fprint(out, ".")
+			continue
+		}
+		endThinking()
 
 		switch event.Type {
 		case "assistant":

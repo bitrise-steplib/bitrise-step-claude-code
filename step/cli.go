@@ -74,7 +74,7 @@ func (s *Step) runClaudeStreaming(args []string, prompt, apiKey string) (string,
 	ch := make(chan streamResult, 1)
 
 	go func() {
-		output, err := parseStream(pipeReader, s.logger)
+		output, err := parseStream(pipeReader, s.logger, os.Stdout)
 		ch <- streamResult{output, err}
 	}()
 
