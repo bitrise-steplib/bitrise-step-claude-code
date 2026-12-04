@@ -1,6 +1,7 @@
 package step
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -87,4 +88,35 @@ func TestFormatToolInput(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestParseStream_ThinkingTokensNotLogged(t *testing.T) {
+	ndjson := `{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":150,"estimated_tokens_delta":100}
+{"type":"result","result":"Done","is_error":false,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
+	var out bytes.Buffer
+	logger := log.NewLogger(log.WithOutput(&out))
+	output, err := parseStream(strings.NewReader(ndjson), logger)
+	require.NoError(t, err)
+	assert.Equal(t, "Done", output)
+	assert.NotContains(t, out.String(), "thinking_tokens")
+	assert.NotContains(t, out.String(), "Unrecognized event")
+}
+
+func TestParseStream_UnrecognizedEventLoggedOncePerType(t *testing.T) {
+	ndjson := `{"type":"system","subtype":"brand_new","n":1}
+{"type":"system","subtype":"brand_new","n":2}
+{"type":"other_new","n":3}
+{"type":"other_new","n":4}
+{"type":"result","result":"Done","is_error":false,"num_turns":1,"duration_ms":500,"total_cost_usd":0}`
+	var out bytes.Buffer
+	logger := log.NewLogger(log.WithOutput(&out))
+	_, err := parseStream(strings.NewReader(ndjson), logger)
+	require.NoError(t, err)
+	logged := out.String()
+	assert.Equal(t, 2, strings.Count(logged, "Unrecognized event"))
+	assert.Contains(t, logged, `"n":1`)
+	assert.NotContains(t, logged, `"n":2`)
+	assert.Contains(t, logged, `"n":3`)
+	assert.NotContains(t, logged, `"n":4`)
 }
